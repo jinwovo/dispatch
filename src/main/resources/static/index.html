@@ -109,6 +109,7 @@ const map = new maplibregl.Map({
   },
   center: [127.045, 37.498], zoom: 13,
 });
+window.map = map;
 map.addControl(new maplibregl.NavigationControl(), 'top-right');
 
 function selectedFC() {
@@ -188,6 +189,12 @@ function renderRoutes(routes, summary, trafficNote) {
   const features = routes.map(rt => ({ type: 'Feature', properties: { veh: rt.veh },
     geometry: { type: 'LineString', coordinates: rt.tour } }));
   map.getSource('route').setData({ type: 'FeatureCollection', features });
+  let minx = 180, miny = 90, maxx = -180, maxy = -90;
+  routes.forEach(rt => rt.tour.forEach(c => {
+    if (c[0] < minx) minx = c[0]; if (c[0] > maxx) maxx = c[0];
+    if (c[1] < miny) miny = c[1]; if (c[1] > maxy) maxy = c[1];
+  }));
+  window.routeBounds = maxx > minx ? [[minx, miny], [maxx, maxy]] : null;
   stopMarkers.forEach(m => m.remove()); stopMarkers = [];
   routes.forEach(rt => {
     const c = VEH_COLORS[(rt.veh - 1) % VEH_COLORS.length];

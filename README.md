@@ -2,6 +2,10 @@
 
 > 실시간 **라스트마일 배차 + 경로 최적화** 관제 시스템 — 한국 공공데이터(실도로·상권) 위에서 돌아가는 차량경로문제(VRP) 엔진.
 
+![dispatch — 실시간 다차량 배차 라이브 관제맵 (서울)](docs/demo/live-dispatch.gif)
+
+> 🟦🟩🟧 차량별 최적 경로 · 🚚 실시간 이동(SSE) · 출발 시각별 교통 반영(TDVRP) · 서울 TOPIS 실시간 + 표준노드링크
+
 [![ci](https://github.com/jinwovo/dispatch/actions/workflows/ci.yml/badge.svg)](https://github.com/jinwovo/dispatch/actions/workflows/ci.yml)
 &nbsp;·&nbsp; Java 21 · Spring Boot 4.1 · PostGIS · jsprit · GraphHopper
 
@@ -46,7 +50,7 @@ flowchart LR
 - [x] 라이브 관제맵 — 서버 시뮬 틱(400ms)+SSE, 차량이 경로 따라 이동(8 events/3s, 위치 보간)
 - [x] 실도로 매트릭스 기반 ETA vs 직선거리 비교 — 데포→시청 도로 9.44km(8.9분) > 직선 8.78km
 - [ ] 재최적화 처리량/지연 부하 측정 (k6)
-- [ ] 라이브 관제맵 데모 GIF
+- [x] 라이브 관제맵 데모 GIF — Playwright headless 캡처(`docs/demo/live-dispatch.gif`, 14프레임, ~1.8MB)
 
 ## 스택 (Stack)
 
