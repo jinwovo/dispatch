@@ -27,6 +27,10 @@ management:
     health:
       probes:
         enabled: true
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true   # publish _bucket series so Grafana can compute p95
 
 dispatch:
   seed:

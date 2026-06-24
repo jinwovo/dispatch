@@ -1,0 +1,9 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: dispatch
+    metrics_path: /actuator/prometheus
+    static_configs:
+      # app runs on the host (gradle bootRun / java -jar), Prometheus in a container
+      - targets: ["host.docker.internal:8100"]

@@ -62,6 +62,12 @@ flowchart LR
 - 🔧 부하테스트로 **`parallelStream` 공용 ForkJoinPool 경합** 발견 → 요청당 순차 행렬로 전환: 동시 최적화 *100% 타임아웃 → 0% 실패*
 - 커스텀 메트릭 `dispatch_optimize_seconds`·`dispatch_stops`·`dispatch_vehicles` → `/actuator/prometheus`
 
+## 관측 (Grafana)
+
+![Grafana 대시보드](docs/demo/grafana.png)
+
+`docker compose up -d prometheus grafana` → Prometheus(9091)가 앱 `/actuator/prometheus`를 스크랩, Grafana(3003)에 대시보드 **자동 프로비저닝**(`ops/`). 패널: 최적화 처리량·지연(커스텀 메트릭), HTTP 요청률·**p95**(히스토그램 버킷), JVM Heap. *익명 접속(read-only)이라 바로 열람 가능.*
+
 ## 스택 (Stack)
 
 | 영역 | 기술 |
@@ -72,7 +78,7 @@ flowchart LR
 | 라우팅 | **GraphHopper** (임베디드, OSM 남한 extract) |
 | 실시간 | SSE / WebSocket |
 | 프론트 | Next.js + MapLibre GL |
-| 관측 | Micrometer + `/actuator/prometheus` |
+| 관측 | Micrometer + `/actuator/prometheus` · **Prometheus + Grafana**(프로비저닝 대시보드) |
 | 테스트 | Testcontainers(`@ServiceConnection`, PostGIS) |
 
 ### 데이터 출처
@@ -112,7 +118,7 @@ curl http://localhost:8100/actuator/health
 - [~] **P3** 라이브 관제맵
   - [x] **P3a** 차량 이동 시뮬 — 서버 틱 루프(400ms) + **SSE** → 🚚 차량이 경로 따라 실시간 이동(폴리라인 보간), 차량별 색상, 시뮬 시계 *(검증: SSE 8 events/3s, 위치·pct 증가)*
   - [ ] **P3b** 실시간 재배차 — 운행 중 새 주문 발생 → 미방문 재최적화
-- [~] **P4** 폴리시 — [x] 데모 GIF · [x] Micrometer 메트릭 · [x] k6 부하테스트(읽기 1,343 req/s·솔버 p95 3.56s) · [ ] Grafana 대시보드
+- [x] **P4** 폴리시 — [x] 데모 GIF · [x] Micrometer 메트릭 · [x] k6 부하테스트(읽기 1,343 req/s·솔버 p95 3.56s) · [x] Prometheus+Grafana 대시보드
 
 ## ADR
 - [ADR-0001 — 아키텍처 결정 기록 시작 & 스택](docs/adr/0001-record-architecture-decisions.md)
