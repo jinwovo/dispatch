@@ -49,8 +49,17 @@ flowchart LR
 - [x] 멀티차량 CVRP — jsprit: 20곳→4대(용량6) 4.8s, 미배정 0, 차량별 경로 분리
 - [x] 라이브 관제맵 — 서버 시뮬 틱(400ms)+SSE, 차량이 경로 따라 이동(8 events/3s, 위치 보간)
 - [x] 실도로 매트릭스 기반 ETA vs 직선거리 비교 — 데포→시청 도로 9.44km(8.9분) > 직선 8.78km
-- [ ] 재최적화 처리량/지연 부하 측정 (k6)
+- [x] 부하테스트 (k6) — 읽기 1,343 req/s(p95 47ms), 솔버 p95 3.56s, 동시성 병목 발견·수정(parallelStream→순차)
 - [x] 라이브 관제맵 데모 GIF — Playwright headless 캡처(`docs/demo/live-dispatch.gif`, 14프레임, ~1.8MB)
+
+## 성능 (부하테스트, k6)
+
+![k6 부하테스트 결과](docs/demo/loadtest.png)
+
+- **읽기(공간 KNN `<->`):** **1,343 req/s** · p95 **47ms** @ 40 VU (PostGIS GiST, 0% 실패)
+- **최적화(TDVRP 솔버):** p95 **3.56s** @ 4 VU — CPU-bound(N² 실도로 행렬 + 2-opt), 0% 실패
+- 🔧 부하테스트로 **`parallelStream` 공용 ForkJoinPool 경합** 발견 → 요청당 순차 행렬로 전환: 동시 최적화 *100% 타임아웃 → 0% 실패*
+- 커스텀 메트릭 `dispatch_optimize_seconds`·`dispatch_stops`·`dispatch_vehicles` → `/actuator/prometheus`
 
 ## 스택 (Stack)
 
@@ -101,7 +110,7 @@ curl http://localhost:8100/actuator/health
 - [~] **P3** 라이브 관제맵
   - [x] **P3a** 차량 이동 시뮬 — 서버 틱 루프(400ms) + **SSE** → 🚚 차량이 경로 따라 실시간 이동(폴리라인 보간), 차량별 색상, 시뮬 시계 *(검증: SSE 8 events/3s, 위치·pct 증가)*
   - [ ] **P3b** 실시간 재배차 — 운행 중 새 주문 발생 → 미방문 재최적화
-- [ ] **P4** 폴리시 — 메트릭/부하/데모GIF/문서
+- [~] **P4** 폴리시 — [x] 데모 GIF · [x] Micrometer 메트릭 · [x] k6 부하테스트(읽기 1,343 req/s·솔버 p95 3.56s) · [ ] Grafana 대시보드
 
 ## ADR
 - [ADR-0001 — 아키텍처 결정 기록 시작 & 스택](docs/adr/0001-record-architecture-decisions.md)

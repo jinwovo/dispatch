@@ -30,11 +30,14 @@ public class OptimizeService {
     private final RoutingService routing;
     private final TrafficModel traffic;
     private final DepotRepository depots;
+    private final io.micrometer.core.instrument.MeterRegistry metrics;
 
-    public OptimizeService(RoutingService routing, TrafficModel traffic, DepotRepository depots) {
+    public OptimizeService(RoutingService routing, TrafficModel traffic, DepotRepository depots,
+                           io.micrometer.core.instrument.MeterRegistry metrics) {
         this.routing = routing;
         this.traffic = traffic;
         this.depots = depots;
+        this.metrics = metrics;
     }
 
     public record PointInput(double lat, double lng, String name) {
@@ -48,6 +51,7 @@ public class OptimizeService {
     }
 
     public Result optimize(List<PointInput> points, LocalDateTime departAt) {
+        long mt0 = System.nanoTime();
         Depot depot = depots.findAll().stream().findFirst()
                 .orElseThrow(() -> new IllegalStateException("no depot seeded"));
         Point dp = depot.getLocation();
@@ -80,13 +84,15 @@ public class OptimizeService {
                 pairs.add(new int[]{i, j});
             }
         }
-        pairs.parallelStream().forEach(p -> {
+        // sequential per request (1 thread) — Tomcat parallelizes across requests; avoids
+        // common ForkJoinPool starvation that made concurrent requests time out under load (k6)
+        for (int[] p : pairs) {
             double[] c = routing.cost(lat[p[0]], lng[p[0]], lat[p[1]], lng[p[1]]);
             dist[p[0]][p[1]] = c[0];
             dist[p[1]][p[0]] = c[0];
             ff[p[0]][p[1]] = c[1];
             ff[p[1]][p[0]] = c[1];
-        });
+        }
 
         int[] order = solveTimeDependent(ff, lat, lng, departAt);
 
@@ -124,6 +130,9 @@ public class OptimizeService {
         }
         long totalMs = Duration.between(departAt, clock).toMillis();
 
+        metrics.timer("dispatch.optimize.seconds", "mode", "tdvrp")
+                .record(System.nanoTime() - mt0, java.util.concurrent.TimeUnit.NANOSECONDS);
+        metrics.summary("dispatch.stops", "mode", "tdvrp").record(n);
         return new Result(totalDist, totalMs, n, Math.round(improvementPct * 10) / 10.0,
                 departAt.format(HM), clock.format(HM), traffic.describe(), tour.toArray(new double[0][]), stops);
     }

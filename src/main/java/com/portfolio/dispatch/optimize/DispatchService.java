@@ -40,11 +40,14 @@ public class DispatchService {
     private final RoutingService routing;
     private final TrafficModel traffic;
     private final DepotRepository depots;
+    private final io.micrometer.core.instrument.MeterRegistry metrics;
 
-    public DispatchService(RoutingService routing, TrafficModel traffic, DepotRepository depots) {
+    public DispatchService(RoutingService routing, TrafficModel traffic, DepotRepository depots,
+                           io.micrometer.core.instrument.MeterRegistry metrics) {
         this.routing = routing;
         this.traffic = traffic;
         this.depots = depots;
+        this.metrics = metrics;
     }
 
     public record VehiclePlan(int vehicle, int load, double distanceM, long timeMs,
@@ -57,6 +60,7 @@ public class DispatchService {
 
     public Result dispatch(List<OptimizeService.PointInput> points, LocalDateTime departAt,
                            int vehicleCount, int capacity) {
+        long mt0 = System.nanoTime();
         Depot depot = depots.findAll().stream().findFirst()
                 .orElseThrow(() -> new IllegalStateException("no depot seeded"));
         Point dp = depot.getLocation();
@@ -88,13 +92,14 @@ public class DispatchService {
                 pairs.add(new int[]{i, j});
             }
         }
-        pairs.parallelStream().forEach(p -> {
+        // sequential per request — Tomcat parallelizes across requests (see OptimizeService note)
+        for (int[] p : pairs) {
             double[] c = routing.cost(lat[p[0]], lng[p[0]], lat[p[1]], lng[p[1]]);
             dist[p[0]][p[1]] = c[0];
             dist[p[1]][p[0]] = c[0];
             ff[p[0]][p[1]] = c[1];
             ff[p[1]][p[0]] = c[1];
-        });
+        }
 
         // jsprit cost matrix — time (sec) adjusted by traffic at the departure time
         VehicleRoutingTransportCostsMatrix.Builder mb = VehicleRoutingTransportCostsMatrix.Builder.newInstance(true);
@@ -180,6 +185,10 @@ public class DispatchService {
         }
 
         int unassigned = best.getUnassignedJobs().size();
+        metrics.timer("dispatch.optimize.seconds", "mode", "cvrp")
+                .record(System.nanoTime() - mt0, java.util.concurrent.TimeUnit.NANOSECONDS);
+        metrics.summary("dispatch.vehicles").record(plans.size());
+        metrics.summary("dispatch.stops", "mode", "cvrp").record(served);
         return new Result(plans.size(), served, unassigned, totalDist, totalTime,
                 departAt.format(HM), traffic.describe(), plans);
     }

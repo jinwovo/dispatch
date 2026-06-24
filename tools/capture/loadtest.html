@@ -1,0 +1,30 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+  body { margin:0; background:#0d1117; font-family:'Cascadia Code','Consolas',ui-monospace,monospace; color:#c9d1d9; }
+  .wrap { padding:24px 28px; width:720px; }
+  h2 { margin:0 0 4px; font-size:17px; color:#e6edf3; }
+  .sub { color:#7d8590; font-size:12px; margin-bottom:16px; }
+  .blk { background:#161b22; border:1px solid #21262d; border-radius:10px; padding:13px 16px; margin-bottom:12px; }
+  .cmd { color:#58a6ff; } .cm { color:#6e7681; }
+  .row { display:flex; justify-content:space-between; font-size:13px; margin:5px 0; }
+  .k { color:#8b949e; } .v { color:#e6edf3; }
+  .ok { color:#3fb950; } .big { color:#d29922; font-weight:700; }
+  .fix { font-size:12.5px; color:#7d8590; margin-top:6px; line-height:1.6; }
+  .fix b { color:#3fb950; } .bad { color:#f85149; }
+</style></head><body><div class="wrap">
+  <h2>🔧 부하테스트 (k6) — dispatch</h2>
+  <div class="sub">Spring Boot 4.1 · 단일 인스턴스 · TOPIS off (솔버 순수 측정)</div>
+  <div class="blk">
+    <div><span class="cmd">k6 run</span> reads.js&nbsp;&nbsp;<span class="cm"># /api/delivery-points/near · PostGIS GiST KNN</span></div>
+    <div class="row"><span class="k">throughput</span><span class="big">1,343 req/s</span></div>
+    <div class="row"><span class="k">p95 / avg</span><span class="v">47 ms / 22.6 ms&nbsp;&nbsp;<span class="ok">✓ &lt;300</span></span></div>
+    <div class="row"><span class="k">requests / fail</span><span class="v">40,309 / <span class="ok">0.00%</span>&nbsp;&nbsp;@ 40 VU</span></div>
+  </div>
+  <div class="blk">
+    <div><span class="cmd">k6 run</span> optimize.js&nbsp;&nbsp;<span class="cm"># /api/optimize · TDVRP (N² 실도로 + 2-opt)</span></div>
+    <div class="row"><span class="k">p95 / avg</span><span class="big">3.56 s</span></div>
+    <div class="row"><span class="k">throughput</span><span class="v">1.18 req/s&nbsp;&nbsp;@ 4 VU (CPU-bound)</span></div>
+    <div class="row"><span class="k">requests / fail</span><span class="v">36 / <span class="ok">0.00%</span></span></div>
+  </div>
+  <div class="fix">⚡ 부하테스트로 발견·수정: <b>parallelStream(공용 ForkJoinPool) → 요청당 순차 행렬</b><br>
+    &nbsp;&nbsp;동시 최적화 <span class="bad">100% 타임아웃</span> → <b>0% 실패</b> (Tomcat이 요청 간 병렬화)</div>
+</div></body></html>
