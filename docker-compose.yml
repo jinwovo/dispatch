@@ -1,0 +1,22 @@
+name: dispatch
+
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    container_name: disp-postgres
+    environment:
+      POSTGRES_DB: dispatch
+      POSTGRES_USER: dispatch
+      POSTGRES_PASSWORD: dispatch
+    ports:
+      - "5434:5432"          # host 5434 (registry-allocated) -> container 5432
+    volumes:
+      - disp-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dispatch -d dispatch"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  disp-pgdata:

@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<title>dispatch — 서울 라스트마일 최적 배차</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<script src="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.js"></script>
+<link href="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.css" rel="stylesheet" />
+<style>
+  body { margin:0; font-family: system-ui, 'Segoe UI', sans-serif; background:#e9ecf0; }
+  #map { position:absolute; inset:0; }
+  .panel { position:absolute; top:14px; left:14px; z-index:1; width:258px;
+           background:rgba(255,255,255,.93); color:#1b2430; padding:14px 16px; border-radius:14px;
+           backdrop-filter:blur(8px); box-shadow:0 8px 28px rgba(20,30,50,.18); border:1px solid rgba(20,30,50,.07); }
+  .panel h1 { margin:0 0 2px; font-size:18px; }
+  .panel .sub { font-size:12px; color:#6b7888; margin-bottom:10px; }
+  .legend div { display:flex; align-items:center; gap:8px; font-size:13px; margin:2px 0; }
+  .dot { width:11px; height:11px; border-radius:50%; box-shadow:0 0 0 1px rgba(0,0,0,.12); }
+  .count { font-size:13px; margin-top:9px; color:#39465a; font-variant-numeric:tabular-nums; }
+  .controls { display:flex; flex-wrap:wrap; gap:6px; margin-top:11px; }
+  .controls button { flex:1 1 auto; cursor:pointer; font-size:12.5px; padding:7px 9px; border-radius:8px;
+                     border:1px solid #cfd6e0; background:#f5f7fa; color:#1b2430; }
+  .controls button:hover { background:#eaeef4; }
+  #btn-optimize { background:#1f6feb; color:#fff; border-color:#1b62cf; font-weight:600; flex-basis:100%; }
+  #btn-optimize:hover { background:#1b62cf; }
+  #btn-optimize:disabled { background:#9fb6da; border-color:#9fb6da; cursor:default; }
+  .slider { margin-top:10px; font-size:12.5px; color:#39465a; }
+  .slider b { color:#1f6feb; font-size:13.5px; }
+  .slider input[type=range] { width:100%; margin:5px 0 0; accent-color:#1f6feb; }
+  .traffic-note { font-size:11px; color:#6b7888; margin-top:6px; }
+  .result { margin-top:10px; font-size:12.5px; line-height:1.55; color:#1b2430; }
+  .result .big { font-size:15px; font-weight:700; margin-bottom:2px; }
+  .result .imp { color:#1a7f37; font-weight:700; }
+  #btn-sim { flex-basis:100%; background:#1a7f37; color:#fff; border-color:#176b2e; font-weight:600; }
+  #btn-sim:hover { background:#176b2e; }
+  #btn-sim:disabled { background:#a9c9b3; border-color:#a9c9b3; cursor:default; }
+  .veh { width:26px; height:26px; border-radius:50%; display:flex; align-items:center; justify-content:center;
+         font-size:15px; border:2px solid #fff; box-shadow:0 2px 7px rgba(0,0,0,.45); }
+  .attr { position:absolute; bottom:6px; left:8px; z-index:1; font-size:10px; color:#6b7888; }
+  .stopnum { width:21px; height:21px; border-radius:50%; background:#1f6feb; color:#fff; font-size:11.5px;
+             font-weight:700; display:flex; align-items:center; justify-content:center;
+             border:2px solid #fff; box-shadow:0 1px 4px rgba(0,0,0,.35); }
+  .maplibregl-popup-content { font-size:12px; border-radius:8px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="panel">
+  <h1>dispatch</h1>
+  <div class="sub">서울 라스트마일 · 실도로 · 실시간 교통 TDVRP</div>
+  <div class="legend" id="legend"></div>
+  <div class="count" id="count">로딩…</div>
+  <div class="controls">
+    <button id="btn-random">랜덤 25개</button>
+    <button id="btn-clear">초기화</button>
+    <button id="btn-optimize" disabled>최적 경로 계산 ⚡</button>
+    <button id="btn-sim" disabled>▶ 라이브 시뮬레이션</button>
+  </div>
+  <div class="slider">차량 <b id="veh-label">1</b>대 (1=단일 시간의존 / 2+=다차량 CVRP)
+    <input type="range" id="vehicles" min="1" max="6" step="1" value="1" />
+  </div>
+  <div class="slider">출발 시각 <b id="depart-label">09:00</b>
+    <input type="range" id="depart" min="6" max="21" step="0.5" value="9" />
+  </div>
+  <div class="result" id="result"></div>
+  <div class="count" id="sim-clock" style="font-weight:600"></div>
+</div>
+<div class="attr">© OpenStreetMap (ODbL) · 배경 © CARTO · 교통 © 서울 TOPIS</div>
+<script>
+const CATS = [
+  ['convenience', '#2da44e', '편의점'], ['restaurant', '#e3681c', '식당'],
+  ['cafe', '#8250df', '카페'], ['supermarket', '#0969da', '마트'],
+];
+const VEH_COLORS = ['#1f6feb','#e3681c','#1a7f37','#a371f7','#cf222e','#0a7ea4','#bf8700','#d6336c'];
+
+document.getElementById('legend').innerHTML =
+  CATS.map(c => `<div><span class="dot" style="background:${c[1]}"></span>${c[2]}</div>`).join('') +
+  `<div><span class="dot" style="background:#cf222e;width:13px;height:13px"></span>데포</div>`;
+
+const colorMatch = ['match', ['get', 'category']];
+CATS.forEach(c => colorMatch.push(c[0], c[1]));
+colorMatch.push('#8b949e');
+
+const vehColorExpr = ['match', ['get', 'veh']];
+VEH_COLORS.forEach((c, i) => vehColorExpr.push(i + 1, c));
+vehColorExpr.push('#1f6feb');
+
+const selected = new Map();
+let allPoints = [];
+let stopMarkers = [];
+let hasRoute = false;
+let optimizeTimer = null;
+let evtSource = null;
+let simRunning = false;
+const vehMarkers = new Map();
+const $ = id => document.getElementById(id);
+
+const map = new maplibregl.Map({
+  container: 'map',
+  style: {
+    version: 8,
+    sources: { basemap: { type: 'raster', tiles: [
+      'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+      'https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+      'https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+      'https://d.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+    ], tileSize: 256, attribution: '© OpenStreetMap contributors © CARTO' } },
+    layers: [{ id: 'basemap', type: 'raster', source: 'basemap' }],
+  },
+  center: [127.045, 37.498], zoom: 13,
+});
+map.addControl(new maplibregl.NavigationControl(), 'top-right');
+
+function selectedFC() {
+  return { type: 'FeatureCollection', features: [...selected.values()].map(p => ({
+    type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: {} })) };
+}
+function refreshSelection() {
+  if (map.getSource('selected')) map.getSource('selected').setData(selectedFC());
+  $('count').textContent = `배송지 ${allPoints.length.toLocaleString()}개 · 선택 ${selected.size}`;
+  $('btn-optimize').disabled = selected.size < 2;
+  $('btn-sim').disabled = selected.size < 2;
+}
+function clearRoute() {
+  if (simRunning) stopSim();
+  stopMarkers.forEach(m => m.remove()); stopMarkers = [];
+  if (map.getSource('route')) map.getSource('route').setData({ type: 'FeatureCollection', features: [] });
+  $('result').innerHTML = ''; hasRoute = false;
+}
+function departValue() {
+  const v = parseFloat($('depart').value);
+  const h = Math.floor(v);
+  return String(h).padStart(2, '0') + ':' + ((v - h) >= 0.5 ? '30' : '00');
+}
+async function postJson(url, body) {
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try { const e = await res.json(); if (e && e.message) msg = e.message; } catch (_) {}
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+map.on('load', async () => {
+  const [pts, depots] = await Promise.all([
+    fetch('/api/delivery-points').then(r => r.json()),
+    fetch('/api/depots').then(r => r.json()),
+  ]);
+  allPoints = pts.features;
+
+  map.addSource('pts', { type: 'geojson', data: pts });
+  map.addLayer({ id: 'pts', type: 'circle', source: 'pts', paint: {
+    'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 2.5, 15, 5.5],
+    'circle-color': colorMatch, 'circle-opacity': 0.9, 'circle-stroke-width': 0.6, 'circle-stroke-color': '#fff' } });
+
+  map.addSource('route', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({ id: 'route-line', type: 'line', source: 'route',
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': vehColorExpr, 'line-width': 5, 'line-opacity': 0.85 } });
+
+  map.addSource('selected', { type: 'geojson', data: selectedFC() });
+  map.addLayer({ id: 'selected', type: 'circle', source: 'selected', paint: {
+    'circle-radius': 7, 'circle-color': '#1f6feb', 'circle-stroke-width': 2, 'circle-stroke-color': '#fff' } });
+
+  map.addSource('depots', { type: 'geojson', data: depots });
+  map.addLayer({ id: 'depots', type: 'circle', source: 'depots', paint: {
+    'circle-radius': 10, 'circle-color': '#cf222e', 'circle-stroke-width': 2.5, 'circle-stroke-color': '#fff' } });
+
+  refreshSelection();
+
+  const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false });
+  map.on('mouseenter', 'pts', e => {
+    map.getCanvas().style.cursor = 'pointer';
+    const p = e.features[0].properties;
+    popup.setLngLat(e.lngLat).setHTML(`<b>${p.name}</b><br><small>${p.category}</small>`).addTo(map);
+  });
+  map.on('mouseleave', 'pts', () => { map.getCanvas().style.cursor = ''; popup.remove(); });
+  map.on('click', 'pts', e => {
+    const f = e.features[0], id = f.properties.id;
+    if (selected.has(id)) selected.delete(id);
+    else selected.set(id, { lng: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], name: f.properties.name });
+    clearRoute(); refreshSelection();
+  });
+});
+
+function renderRoutes(routes, summary, trafficNote) {
+  const features = routes.map(rt => ({ type: 'Feature', properties: { veh: rt.veh },
+    geometry: { type: 'LineString', coordinates: rt.tour } }));
+  map.getSource('route').setData({ type: 'FeatureCollection', features });
+  stopMarkers.forEach(m => m.remove()); stopMarkers = [];
+  routes.forEach(rt => {
+    const c = VEH_COLORS[(rt.veh - 1) % VEH_COLORS.length];
+    rt.stops.forEach(s => {
+      const el = document.createElement('div'); el.className = 'stopnum'; el.style.background = c;
+      el.textContent = s.seq; el.title = `차량${rt.veh} · ${s.seq}. ${s.name} · 도착 ${s.eta}`;
+      stopMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([s.lng, s.lat]).addTo(map));
+    });
+  });
+  hasRoute = true;
+  $('result').innerHTML = summary + `<br><span style="color:#6b7888;font-size:11.5px">🚦 ${trafficNote || '과거 패턴'}</span>`;
+}
+
+async function runOptimize() {
+  if (selected.size < 2) return;
+  const btn = $('btn-optimize'); btn.disabled = true; btn.textContent = '최적화 중…';
+  try {
+    const vehicles = parseInt($('vehicles').value);
+    const points = [...selected.values()].map(p => ({ lat: p.lat, lng: p.lng, name: p.name }));
+    if (vehicles <= 1) {
+      const r = await postJson('/api/optimize', { points, departAt: departValue() });
+      const km = (r.totalDistanceM / 1000).toFixed(1), min = Math.round(r.totalTimeMs / 60000);
+      renderRoutes([{ veh: 1, tour: r.tour, stops: r.stops }],
+        `<div class="big">${r.stopCount}곳 · ${km}km · ${min}분</div>출발 ${r.departAt} → 복귀 ${r.returnAt}<br>무작위 순서 대비 <span class="imp">−${r.improvementPct}%</span> 단축`,
+        r.trafficNote);
+    } else {
+      const r = await postJson('/api/dispatch', { points, departAt: departValue(), vehicles });
+      const km = (r.totalDistanceM / 1000).toFixed(1);
+      const perVeh = r.routes.map(v => `<span style="color:${VEH_COLORS[(v.vehicle - 1) % VEH_COLORS.length]}">●</span> 차량${v.vehicle}: ${v.load}곳 · ${Math.round(v.timeMs / 60000)}분`).join('<br>');
+      renderRoutes(r.routes.map(v => ({ veh: v.vehicle, tour: v.tour, stops: v.stops })),
+        `<div class="big">${r.vehicleCount}대 · ${r.served}곳 · 최장 ${Math.round(r.totalTimeMs / 60000)}분</div>총 ${km}km${r.unassigned ? ` · 미배정 ${r.unassigned}` : ''}<br>${perVeh}`,
+        r.trafficNote);
+    }
+  } catch (err) {
+    clearRoute();
+    $('result').innerHTML = `<span style="color:#cf222e">최적화 실패: ${err.message || err}</span>`;
+  } finally {
+    btn.textContent = '최적 경로 계산 ⚡'; btn.disabled = selected.size < 2;
+  }
+}
+
+$('btn-random').onclick = () => {
+  selected.clear();
+  const pool = [...allPoints];
+  const n = Math.min(25, pool.length);
+  for (let i = 0; i < n; i++) {
+    const f = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
+    selected.set(f.properties.id, { lng: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], name: f.properties.name });
+  }
+  clearRoute(); refreshSelection();
+};
+$('btn-clear').onclick = () => { selected.clear(); clearRoute(); refreshSelection(); };
+$('btn-optimize').onclick = runOptimize;
+
+function stopSim(silent) {
+  if (evtSource) { evtSource.close(); evtSource = null; }
+  if (!silent) fetch('/api/sim/stop', { method: 'POST' }).catch(() => {});
+  vehMarkers.forEach(m => m.remove()); vehMarkers.clear();
+  simRunning = false;
+  $('btn-sim').textContent = '▶ 라이브 시뮬레이션';
+  $('sim-clock').textContent = '';
+}
+async function startSim() {
+  if (simRunning) { stopSim(); return; }
+  if (selected.size < 2) return;
+  const btn = $('btn-sim'); btn.disabled = true; btn.textContent = '시작 중…';
+  try {
+    const vehicles = parseInt($('vehicles').value);
+    const points = [...selected.values()].map(p => ({ lat: p.lat, lng: p.lng, name: p.name }));
+    const r = await postJson('/api/sim/start', { points, departAt: departValue(), vehicles });
+    renderRoutes(r.routes.map(v => ({ veh: v.vehicle, tour: v.tour, stops: v.stops })),
+      `<div class="big">라이브 배차 · ${r.vehicleCount}대 · ${r.served}곳</div>차량이 경로를 따라 이동 중…`, r.trafficNote);
+    simRunning = true; btn.textContent = '■ 정지';
+    evtSource = new EventSource('/api/sim/stream');
+    evtSource.onmessage = ev => {
+      const s = JSON.parse(ev.data);
+      $('sim-clock').textContent = '🕐 ' + s.clock + (s.running ? ' · 운행중' : ' · 완료');
+      s.vehicles.forEach(v => {
+        let m = vehMarkers.get(v.id);
+        if (!m) {
+          const el = document.createElement('div'); el.className = 'veh';
+          el.style.background = VEH_COLORS[(v.id - 1) % VEH_COLORS.length]; el.textContent = '🚚';
+          m = new maplibregl.Marker({ element: el }).setLngLat([v.lng, v.lat]).addTo(map);
+          vehMarkers.set(v.id, m);
+        } else { m.setLngLat([v.lng, v.lat]); }
+      });
+      if (!s.running) { if (evtSource) { evtSource.close(); evtSource = null; } simRunning = false; $('btn-sim').textContent = '▶ 라이브 시뮬레이션'; }
+    };
+  } catch (err) {
+    $('result').innerHTML = `<span style="color:#cf222e">시뮬레이션 실패: ${err.message || err}</span>`;
+  } finally {
+    btn.disabled = selected.size < 2;
+  }
+}
+$('btn-sim').onclick = startSim;
+
+function reoptimizeSoon() {
+  if (hasRoute && selected.size >= 2) { clearTimeout(optimizeTimer); optimizeTimer = setTimeout(runOptimize, 450); }
+}
+$('depart').addEventListener('input', () => { $('depart-label').textContent = departValue(); reoptimizeSoon(); });
+$('vehicles').addEventListener('input', () => { $('veh-label').textContent = $('vehicles').value; reoptimizeSoon(); });
+</script>
+</body>
+</html>
