@@ -54,12 +54,13 @@ public class DispatchService {
                               List<OptimizeService.Stop> stops, double[][] tour) {
     }
 
-    public record Result(int vehicleCount, int served, int unassigned, double totalDistanceM, long totalTimeMs,
+    public record Result(int vehicleCount, int served, int unassigned, int lateCount,
+                         double totalDistanceM, long totalTimeMs,
                          String departAt, String trafficNote, List<VehiclePlan> routes) {
     }
 
     public Result dispatch(List<OptimizeService.PointInput> points, LocalDateTime departAt,
-                           int vehicleCount, int capacity) {
+                           int vehicleCount, int capacity, boolean timeWindows) {
         long mt0 = System.nanoTime();
         Depot depot = depots.findAll().stream().findFirst()
                 .orElseThrow(() -> new IllegalStateException("no depot seeded"));
@@ -74,6 +75,13 @@ public class DispatchService {
         for (int i = 0; i < n; i++) {
             lat[i + 1] = points.get(i).lat();
             lng[i + 1] = points.get(i).lng();
+        }
+
+        // CVRPTW delivery deadlines (sec from departure): alternate express (2h) / standard (5h)
+        final long SHIFT = 6 * 3600;
+        long[] winEnd = new long[m];
+        for (int i = 1; i < m; i++) {
+            winEnd[i] = (i % 2) == 1 ? 35 * 60 : 3 * 3600;
         }
 
         double[][] nodes = new double[m][2];
@@ -123,17 +131,23 @@ public class DispatchService {
                 .setRoutingCost(costs)
                 .setFleetSize(VehicleRoutingProblem.FleetSize.FINITE);
         for (int v = 0; v < vehicleCount; v++) {
-            vrpB.addVehicle(VehicleImpl.Builder.newInstance("veh" + v)
+            VehicleImpl.Builder vb = VehicleImpl.Builder.newInstance("veh" + v)
                     .setStartLocation(Location.newInstance("0"))
                     .setReturnToDepot(true)
-                    .setType(type)
-                    .build());
+                    .setType(type);
+            if (timeWindows) {
+                vb.setEarliestStart(0).setLatestArrival(SHIFT);
+            }
+            vrpB.addVehicle(vb.build());
         }
         for (int i = 1; i < m; i++) {
-            vrpB.addJob(com.graphhopper.jsprit.core.problem.job.Service.Builder.newInstance("s" + i)
+            var sb = com.graphhopper.jsprit.core.problem.job.Service.Builder.newInstance("s" + i)
                     .addSizeDimension(0, 1)
-                    .setLocation(Location.newInstance(String.valueOf(i)))
-                    .build());
+                    .setLocation(Location.newInstance(String.valueOf(i)));
+            if (timeWindows) {
+                sb.addTimeWindow(0, winEnd[i]);
+            }
+            vrpB.addJob(sb.build());
         }
 
         VehicleRoutingProblem vrp = vrpB.build();
@@ -144,6 +158,7 @@ public class DispatchService {
         double totalDist = 0;
         long totalTime = 0;
         int served = 0;
+        int lateCount = 0;
         int vehNo = 1;
         for (VehicleRoute route : best.getRoutes()) {
             List<Integer> order = new ArrayList<>();
@@ -174,7 +189,13 @@ public class DispatchService {
                 double f = traffic.factor((lat[a] + lat[b]) / 2, (lng[a] + lng[b]) / 2, clock);
                 clock = clock.plus(Duration.ofMillis((long) (ff[a][b] * f)));
                 if (b != 0) {
-                    stops.add(new OptimizeService.Stop(seq++, points.get(b - 1).name(), lat[b], lng[b], clock.format(HM)));
+                    String window = timeWindows ? "~" + departAt.plusSeconds(winEnd[b]).format(HM) + " 마감" : null;
+                    boolean late = timeWindows && clock.isAfter(departAt.plusSeconds(winEnd[b]));
+                    if (late) {
+                        lateCount++;
+                    }
+                    stops.add(new OptimizeService.Stop(seq++, points.get(b - 1).name(), lat[b], lng[b],
+                            clock.format(HM), window, late));
                 }
             }
             long vTime = Duration.between(departAt, clock).toMillis();
@@ -189,7 +210,7 @@ public class DispatchService {
                 .record(System.nanoTime() - mt0, java.util.concurrent.TimeUnit.NANOSECONDS);
         metrics.summary("dispatch.vehicles").record(plans.size());
         metrics.summary("dispatch.stops", "mode", "cvrp").record(served);
-        return new Result(plans.size(), served, unassigned, totalDist, totalTime,
+        return new Result(plans.size(), served, unassigned, lateCount, totalDist, totalTime,
                 departAt.format(HM), traffic.describe(), plans);
     }
 }

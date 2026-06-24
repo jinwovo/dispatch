@@ -62,6 +62,7 @@
   <div class="slider">출발 시각 <b id="depart-label">09:00</b>
     <input type="range" id="depart" min="6" max="21" step="0.5" value="9" />
   </div>
+  <div class="slider" style="opacity:.9"><label style="cursor:pointer"><input type="checkbox" id="tw" /> 시간창 (CVRPTW · 배송지별 오전/오후 마감)</label></div>
   <div class="result" id="result"></div>
   <div class="count" id="sim-clock" style="font-weight:600"></div>
 </div>
@@ -200,7 +201,10 @@ function renderRoutes(routes, summary, trafficNote) {
     const c = VEH_COLORS[(rt.veh - 1) % VEH_COLORS.length];
     rt.stops.forEach(s => {
       const el = document.createElement('div'); el.className = 'stopnum'; el.style.background = c;
-      el.textContent = s.seq; el.title = `차량${rt.veh} · ${s.seq}. ${s.name} · 도착 ${s.eta}`;
+      el.textContent = s.seq;
+      if (s.late) { el.style.boxShadow = '0 0 0 3px #cf222e'; }
+      el.title = `차량${rt.veh} · ${s.seq}. ${s.name} · 도착 ${s.eta}`
+        + (s.window ? ` · 창 ${s.window}${s.late ? ' ⚠ 지연' : ' ✓'}` : '');
       stopMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([s.lng, s.lat]).addTo(map));
     });
   });
@@ -214,18 +218,19 @@ async function runOptimize() {
   try {
     const vehicles = parseInt($('vehicles').value);
     const points = [...selected.values()].map(p => ({ lat: p.lat, lng: p.lng, name: p.name }));
-    if (vehicles <= 1) {
+    if (vehicles <= 1 && !$('tw').checked) {
       const r = await postJson('/api/optimize', { points, departAt: departValue() });
       const km = (r.totalDistanceM / 1000).toFixed(1), min = Math.round(r.totalTimeMs / 60000);
       renderRoutes([{ veh: 1, tour: r.tour, stops: r.stops }],
         `<div class="big">${r.stopCount}곳 · ${km}km · ${min}분</div>출발 ${r.departAt} → 복귀 ${r.returnAt}<br>무작위 순서 대비 <span class="imp">−${r.improvementPct}%</span> 단축`,
         r.trafficNote);
     } else {
-      const r = await postJson('/api/dispatch', { points, departAt: departValue(), vehicles });
+      const r = await postJson('/api/dispatch', { points, departAt: departValue(), vehicles, timeWindows: $('tw').checked });
       const km = (r.totalDistanceM / 1000).toFixed(1);
       const perVeh = r.routes.map(v => `<span style="color:${VEH_COLORS[(v.vehicle - 1) % VEH_COLORS.length]}">●</span> 차량${v.vehicle}: ${v.load}곳 · ${Math.round(v.timeMs / 60000)}분`).join('<br>');
+      const twNote = $('tw').checked ? ` · 시간창 ${r.lateCount ? `<span style="color:#cf222e">지연 ${r.lateCount}곳</span>` : '<span style="color:#1a7f37">전부 준수</span>'}` : '';
       renderRoutes(r.routes.map(v => ({ veh: v.vehicle, tour: v.tour, stops: v.stops })),
-        `<div class="big">${r.vehicleCount}대 · ${r.served}곳 · 최장 ${Math.round(r.totalTimeMs / 60000)}분</div>총 ${km}km${r.unassigned ? ` · 미배정 ${r.unassigned}` : ''}<br>${perVeh}`,
+        `<div class="big">${r.vehicleCount}대 · ${r.served}곳 · 최장 ${Math.round(r.totalTimeMs / 60000)}분</div>총 ${km}km${r.unassigned ? ` · 미배정 ${r.unassigned}` : ''}${twNote}<br>${perVeh}`,
         r.trafficNote);
     }
   } catch (err) {

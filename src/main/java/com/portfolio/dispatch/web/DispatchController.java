@@ -30,7 +30,8 @@ public class DispatchController {
         this.service = service;
     }
 
-    public record Request(List<OptimizeService.PointInput> points, String departAt, Integer vehicles, Integer capacity) {
+    public record Request(List<OptimizeService.PointInput> points, String departAt, Integer vehicles, Integer capacity,
+                          Boolean timeWindows) {
     }
 
     @PostMapping
@@ -52,7 +53,7 @@ public class DispatchController {
         } catch (Exception e) {
             throw new IllegalArgumentException("출발 시각 형식은 HH:mm");
         }
-        return service.dispatch(pts, LocalDate.now().atTime(t), vehicles, capacity);
+        return service.dispatch(pts, LocalDate.now().atTime(t), vehicles, capacity, Boolean.TRUE.equals(req.timeWindows()));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

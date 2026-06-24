@@ -52,7 +52,7 @@ public class SimulationService {
     public synchronized DispatchService.Result start(List<OptimizeService.PointInput> points,
                                                      LocalDateTime departAt, int vehicleCount) {
         int capacity = (int) Math.ceil((double) points.size() / vehicleCount) + 2;
-        DispatchService.Result res = dispatch.dispatch(points, departAt, vehicleCount, capacity);
+        DispatchService.Result res = dispatch.dispatch(points, departAt, vehicleCount, capacity, false);
 
         List<Veh> vs = new ArrayList<>();
         for (DispatchService.VehiclePlan plan : res.routes()) {

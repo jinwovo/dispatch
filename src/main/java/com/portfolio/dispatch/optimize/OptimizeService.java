@@ -43,7 +43,7 @@ public class OptimizeService {
     public record PointInput(double lat, double lng, String name) {
     }
 
-    public record Stop(int seq, String name, double lat, double lng, String eta) {
+    public record Stop(int seq, String name, double lat, double lng, String eta, String window, boolean late) {
     }
 
     public record Result(double totalDistanceM, long totalTimeMs, int stopCount, double improvementPct,
@@ -125,7 +125,7 @@ public class OptimizeService {
             double f = traffic.factor((lat[a] + lat[b]) / 2, (lng[a] + lng[b]) / 2, clock);
             clock = clock.plus(Duration.ofMillis((long) (ff[a][b] * f)));
             if (b != 0) {
-                stops.add(new Stop(seq++, points.get(b - 1).name(), lat[b], lng[b], clock.format(HM)));
+                stops.add(new Stop(seq++, points.get(b - 1).name(), lat[b], lng[b], clock.format(HM), null, false));
             }
         }
         long totalMs = Duration.between(departAt, clock).toMillis();
