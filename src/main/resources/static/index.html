@@ -34,6 +34,15 @@
   #btn-sim { flex-basis:100%; background:#1a7f37; color:#fff; border-color:#176b2e; font-weight:600; }
   #btn-sim:hover { background:#176b2e; }
   #btn-sim:disabled { background:#a9c9b3; border-color:#a9c9b3; cursor:default; }
+  #btn-order { flex-basis:100%; background:#e3681c; color:#fff; border-color:#c95a15; font-weight:600; }
+  #btn-order:hover { background:#c95a15; }
+  #btn-order:disabled { background:#eec2a1; border-color:#eec2a1; cursor:default; }
+  .donemark { width:17px; height:17px; border-radius:50%; background:#8b949e; color:#fff; font-size:11px;
+              font-weight:700; display:flex; align-items:center; justify-content:center;
+              border:2px solid #fff; box-shadow:0 1px 3px rgba(0,0,0,.3); opacity:.88; }
+  .pulse { width:16px; height:16px; border-radius:50%; background:#cf222e; border:2px solid #fff;
+           animation:pulse 1.1s ease-out infinite; }
+  @keyframes pulse { 0% { box-shadow:0 0 0 0 rgba(207,34,46,.55); } 100% { box-shadow:0 0 0 24px rgba(207,34,46,0); } }
   .veh { width:26px; height:26px; border-radius:50%; display:flex; align-items:center; justify-content:center;
          font-size:15px; border:2px solid #fff; box-shadow:0 2px 7px rgba(0,0,0,.45); }
   .attr { position:absolute; bottom:6px; left:8px; z-index:1; font-size:10px; color:#6b7888; }
@@ -55,6 +64,7 @@
     <button id="btn-clear">초기화</button>
     <button id="btn-optimize" disabled>최적 경로 계산 ⚡</button>
     <button id="btn-sim" disabled>▶ 라이브 시뮬레이션</button>
+    <button id="btn-order" disabled title="운행 중 새 주문 발생 → 미방문 재배차">🆕 신규 주문 투입 (재배차)</button>
   </div>
   <div class="slider">차량 <b id="veh-label">1</b>대 (1=단일 시간의존 / 2+=다차량 CVRP)
     <input type="range" id="vehicles" min="1" max="6" step="1" value="1" />
@@ -94,6 +104,8 @@ let optimizeTimer = null;
 let evtSource = null;
 let simRunning = false;
 const vehMarkers = new Map();
+let doneMarkers = [];
+let pulseMarker = null;
 const $ = id => document.getElementById(id);
 
 const map = new maplibregl.Map({
@@ -180,6 +192,13 @@ map.on('load', async () => {
   map.on('mouseleave', 'pts', () => { map.getCanvas().style.cursor = ''; popup.remove(); });
   map.on('click', 'pts', e => {
     const f = e.features[0], id = f.properties.id;
+    if (simRunning) { // 운행 중 클릭 = 신규 주문 투입 → 재배차
+      if (selected.has(id)) return;
+      selected.set(id, { lng: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], name: f.properties.name });
+      refreshSelection();
+      injectOrder({ lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], name: f.properties.name });
+      return;
+    }
     if (selected.has(id)) selected.delete(id);
     else selected.set(id, { lng: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], name: f.properties.name });
     clearRoute(); refreshSelection();
@@ -258,10 +277,51 @@ function stopSim(silent) {
   if (evtSource) { evtSource.close(); evtSource = null; }
   if (!silent) fetch('/api/sim/stop', { method: 'POST' }).catch(() => {});
   vehMarkers.forEach(m => m.remove()); vehMarkers.clear();
+  doneMarkers.forEach(m => m.remove()); doneMarkers = [];
+  if (pulseMarker) { pulseMarker.remove(); pulseMarker = null; }
   simRunning = false;
   $('btn-sim').textContent = '▶ 라이브 시뮬레이션';
+  $('btn-order').disabled = true;
   $('sim-clock').textContent = '';
 }
+function pulseAt(lng, lat) {
+  if (pulseMarker) pulseMarker.remove();
+  const el = document.createElement('div'); el.className = 'pulse';
+  pulseMarker = new maplibregl.Marker({ element: el }).setLngLat([lng, lat]).addTo(map);
+  setTimeout(() => { if (pulseMarker) { pulseMarker.remove(); pulseMarker = null; } }, 12000);
+}
+function renderDone(done) {
+  doneMarkers.forEach(m => m.remove()); doneMarkers = [];
+  (done || []).forEach(d => {
+    const el = document.createElement('div'); el.className = 'donemark'; el.textContent = '✓';
+    el.title = `배송 완료 · ${d.name}`;
+    doneMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([d.lng, d.lat]).addTo(map));
+  });
+}
+async function injectOrder(p) {
+  $('sim-clock').textContent = `🆕 ${p.name} 주문 접수 — 재배차 중…`;
+  pulseAt(p.lng, p.lat);
+  try {
+    await postJson('/api/sim/order', p);
+  } catch (err) {
+    $('result').innerHTML += `<br><span style="color:#cf222e">재배차 실패: ${err.message || err}</span>`;
+  }
+}
+$('btn-order').onclick = () => {
+  if (!simRunning) return;
+  let pool = allPoints.filter(f => !selected.has(f.properties.id));
+  if (window.routeBounds) { // prefer a POI near the current routes — looks better on the map
+    const [[minx, miny], [maxx, maxy]] = window.routeBounds;
+    const inBox = pool.filter(f => { const c = f.geometry.coordinates;
+      return c[0] >= minx && c[0] <= maxx && c[1] >= miny && c[1] <= maxy; });
+    if (inBox.length) pool = inBox;
+  }
+  if (!pool.length) return;
+  const f = pool[Math.floor(Math.random() * pool.length)];
+  selected.set(f.properties.id, { lng: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], name: f.properties.name });
+  refreshSelection();
+  injectOrder({ lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], name: f.properties.name });
+};
 async function startSim() {
   if (simRunning) { stopSim(); return; }
   if (selected.size < 2) return;
@@ -273,10 +333,24 @@ async function startSim() {
     renderRoutes(r.routes.map(v => ({ veh: v.vehicle, tour: v.tour, stops: v.stops })),
       `<div class="big">라이브 배차 · ${r.vehicleCount}대 · ${r.served}곳</div>차량이 경로를 따라 이동 중…`, r.trafficNote);
     simRunning = true; btn.textContent = '■ 정지';
+    $('btn-order').disabled = false;
     evtSource = new EventSource('/api/sim/stream');
+    evtSource.addEventListener('replan', ev => {
+      const s = JSON.parse(ev.data);
+      renderRoutes(
+        s.routes.filter(v => v.stops.length || v.tour.length > 2)
+          .map(v => ({ veh: v.vehicle, tour: v.tour, stops: v.stops })),
+        `<div class="big">🆕 ${s.order.name}</div>` +
+        (s.assignedVehicle
+          ? `<span style="color:${VEH_COLORS[(s.assignedVehicle - 1) % VEH_COLORS.length]}">●</span> 차량${s.assignedVehicle} 배정`
+          : '<span style="color:#cf222e">미배정</span>') +
+        ` · 미방문 ${s.remaining}곳 재최적화 (${s.solveSec}s) · 재배차 #${s.replans}`,
+        s.trafficNote);
+      renderDone(s.done);
+    });
     evtSource.onmessage = ev => {
       const s = JSON.parse(ev.data);
-      $('sim-clock').textContent = '🕐 ' + s.clock + (s.running ? ' · 운행중' : ' · 완료');
+      $('sim-clock').textContent = '🕐 ' + s.clock + (s.replanning ? ' · ♻️ 재배차 중…' : (s.running ? ' · 운행중' : ' · 완료'));
       s.vehicles.forEach(v => {
         let m = vehMarkers.get(v.id);
         if (!m) {
@@ -286,7 +360,7 @@ async function startSim() {
           vehMarkers.set(v.id, m);
         } else { m.setLngLat([v.lng, v.lat]); }
       });
-      if (!s.running) { if (evtSource) { evtSource.close(); evtSource = null; } simRunning = false; $('btn-sim').textContent = '▶ 라이브 시뮬레이션'; }
+      if (!s.running && !s.replanning) { if (evtSource) { evtSource.close(); evtSource = null; } simRunning = false; $('btn-sim').textContent = '▶ 라이브 시뮬레이션'; $('btn-order').disabled = true; }
     };
   } catch (err) {
     $('result').innerHTML = `<span style="color:#cf222e">시뮬레이션 실패: ${err.message || err}</span>`;

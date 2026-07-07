@@ -40,4 +40,5 @@ out/
 .claude/settings.local.json
 .env
 /data/
+node_modules/
 

@@ -52,6 +52,19 @@ public class SimulationController {
         return sim.start(pts, LocalDate.now().atTime(t), vehicles);
     }
 
+    public record OrderRequest(Double lat, Double lng, String name) {
+    }
+
+    /** P3b: inject a new order into the running simulation → mid-route re-dispatch. */
+    @PostMapping("/order")
+    public Map<String, Object> order(@RequestBody OrderRequest req) {
+        if (req.lat() == null || req.lng() == null) {
+            throw new IllegalArgumentException("주문 좌표(lat/lng)가 필요합니다");
+        }
+        String name = (req.name() == null || req.name().isBlank()) ? "신규 주문" : req.name();
+        return sim.addOrder(new OptimizeService.PointInput(req.lat(), req.lng(), name));
+    }
+
     @PostMapping("/stop")
     public void stop() {
         sim.stop();
